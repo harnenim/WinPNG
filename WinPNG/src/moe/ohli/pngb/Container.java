@@ -53,6 +53,29 @@ public class Container {
 		return ((rgb&0x070000) >> 11) | ((rgb&0x000300) >> 5) | (rgb&0x000007);
 	}
 	
+	private static final char[] antiChars = ("\\/:*?\"<>|"
+		    +	"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\n\u000B\u000C\r\u000E\u000F"
+		    +	"\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001A\u001B\u001C\u001D\u001E\u001F" 
+		    +	"\u007F").toCharArray(); // 파일명 비허용 문자
+	public static boolean isValidFileName(String name) {
+		if (name == null || name.length() == 0) {
+			return false;
+		}
+		boolean notOnlyDots = false; // 점만 있는 파일명도 안 됨
+		for (char c : name.toCharArray()) {
+			System.out.println("c: " + (int)c);
+			for (char anti : antiChars) {
+				if (c == anti) {
+					return false;
+				}
+			}
+			if (c != '.') {
+				notOnlyDots = true;
+			}
+		}
+		return notOnlyDots;
+	}
+	
 	public String path;   // 상대경로(255자로 제한)
 	public byte[] binary; // 파일 내용물
 	
@@ -215,7 +238,14 @@ public class Container {
 		int binaryLength = threeBytesToInt(bytes, offset + 4);
 		try {
 			offset += 8;
-			this.path = new String(Arrays.copyOfRange(bytes, offset, offset + pathLength), "UTF-8");
+			String path = new String(Arrays.copyOfRange(bytes, offset, offset + pathLength), "UTF-8");
+			String[] names = path.split("/");
+			for (String name : names) {
+				if (!isValidFileName(name)) {
+					throw new Exception("잘못된 파일명");
+				}
+			}
+			this.path = path;
 		} catch (Exception e) {
 			logger.warn("파일명 읽기 오류");
 			logger.debug(e);
@@ -279,7 +309,14 @@ public class Container {
 				bytes[i] = (byte) ((rgbs[(offset + (i/3)) % rgbs.length] >> (8 * (2-(i%3)))) & 0xFF);
 			}
 			logger.debug("pathBytes: " + bytes.length);
-			this.path = new String(bytes, "UTF-8");
+			String path = new String(Arrays.copyOfRange(bytes, offset, offset + pathLength), "UTF-8");
+			String[] names = path.split("/");
+			for (String name : names) {
+				if (!isValidFileName(name)) {
+					throw new Exception("잘못된 파일명");
+				}
+			}
+			this.path = path;
 			offset += (pathLength + 2) / 3;
 			
 			this.binary = new byte[binaryLength];
