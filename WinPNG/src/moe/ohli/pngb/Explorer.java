@@ -285,7 +285,9 @@ public class Explorer extends JPanel {
 			bar.setBorder(BorderFactory.createMatteBorder(0, 1, 0, 1, new Color(255, 255, 255)));
 			spd.setBorder(null);
 			spf.setBorder(null);
-
+			
+			dlv.setBorder(null);
+			flv.setBorder(null);
 			dlv.setRowHeight(19);
 			flv.setFixedCellHeight(19);
 			flv.setFocusable(true);
