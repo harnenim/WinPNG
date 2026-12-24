@@ -304,19 +304,23 @@ public class Container {
 			
 			int offset = shift + 2;
 			
-			byte[] bytes = new byte[pathLength];
-			for (int i = 0; i < pathLength; i++) {
-				bytes[i] = (byte) ((rgbs[(offset + (i/3)) % rgbs.length] >> (8 * (2-(i%3)))) & 0xFF);
-			}
-			logger.debug("pathBytes: " + bytes.length);
-			String path = new String(Arrays.copyOfRange(bytes, offset, offset + pathLength), "UTF-8");
-			String[] names = path.split("/");
-			for (String name : names) {
-				if (!isValidFileName(name)) {
-					throw new Exception("잘못된 파일명");
+			if (pathLength > 0) {
+				byte[] bytes = new byte[pathLength];
+				for (int i = 0; i < pathLength; i++) {
+					bytes[i] = (byte) ((rgbs[(offset + (i/3)) % rgbs.length] >> (8 * (2-(i%3)))) & 0xFF);
 				}
+				logger.debug("pathBytes: " + bytes.length);
+				String path = new String(bytes, "UTF-8");
+				String[] names = path.split("/");
+				for (String name : names) {
+					if (!isValidFileName(name)) {
+						throw new Exception("잘못된 파일명");
+					}
+				}
+				this.path = path;
+			} else {
+				this.path = "";
 			}
-			this.path = path;
 			offset += (pathLength + 2) / 3;
 			
 			this.binary = new byte[binaryLength];
@@ -509,7 +513,7 @@ public class Container {
 		File file = null;
 		FileOutputStream fos = null;
 		try {
-			String filePath = dirPath + "/" + path.replace('\\', '/');
+			String filePath = dirPath + "WinPNG/t/" + path.replace('\\', '/');
 			
 			// 잘못된 경로로 파일 생성 금지
 			filePath.replace("/../", "/").replaceAll("[*?\"<>|]", "_");
@@ -977,7 +981,7 @@ public class Container {
 			return toBitmap(containers, minWidth, ratio, unit, shift, xors);
 		}
 		
-		File file = File.createTempFile("temp", ".png");
+		File file = File.createTempFile("WinPNG/t/temp", ".png", new File(System.getProperty("java.io.tmpdir"), "WinPNG/t"));
 		file.deleteOnExit();
 		// 1차 변환은 정크 영역 랜덤 없어야 용량 최적화
 		// 비율은 일단 폭이 좁을수록 정크 영역이 줄어들 텐데...
