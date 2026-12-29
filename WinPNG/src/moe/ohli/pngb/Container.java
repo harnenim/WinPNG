@@ -513,7 +513,7 @@ public class Container {
 		File file = null;
 		FileOutputStream fos = null;
 		try {
-			String filePath = dirPath + "WinPNG/t/" + path.replace('\\', '/');
+			String filePath = dirPath + "/" + path.replace('\\', '/');
 			
 			// 잘못된 경로로 파일 생성 금지
 			filePath.replace("/../", "/").replaceAll("[*?\"<>|]", "_");
@@ -1068,7 +1068,7 @@ public class Container {
 					try {
 						// 이중 변환으로 가정하고 해석 시도
 						cont.path = "temp.png";
-						File file = cont.toFile(System.getProperty("java.io.tmpdir"));
+						File file = cont.toFile(System.getProperty("java.io.tmpdir") + "/WinPNG/t/");
 						file.deleteOnExit();
 						containers.addAll(fromBitmap(ImageIO.read(file)));
 					} catch (Exception e) {
