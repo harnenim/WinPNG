@@ -1,12 +1,15 @@
 package moe.ohli.pngb;
 
-import java.awt.Graphics;
-import java.awt.Image;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.UnsupportedEncodingException;
+import java.nio.file.Files;
 import java.util.*;
 
 import javax.imageio.ImageIO;
@@ -63,7 +66,6 @@ public class Container {
 		}
 		boolean notOnlyDots = false; // 점만 있는 파일명도 안 됨
 		for (char c : name.toCharArray()) {
-			System.out.println("c: " + (int)c);
 			for (char anti : antiChars) {
 				if (c == anti) {
 					return false;
@@ -112,8 +114,7 @@ public class Container {
 		
 		FileInputStream fis = null;
 		try {
-			fis = new FileInputStream(file);
-			fis.read(this.binary);
+			this.binary = Files.readAllBytes(file.toPath());
 		} catch (Exception e) {
 			throw e;
 		} finally {
@@ -127,7 +128,8 @@ public class Container {
 			int removeLength = 0;
 			
 			for (int i = 0; i < this.binary.length; i++) {
-				{	boolean isComment = true;
+				if (i + smiCommentStart.length < this.binary.length) {
+					boolean isComment = true;
 					for (int j = 0; j < smiCommentStart.length; j++) {
 						if (this.binary[i+j] != smiCommentStart[j]) {
 							isComment = false;
@@ -136,11 +138,16 @@ public class Container {
 					}
 					if (isComment) {
 						for (int j = i; j < this.binary.length; j++) {
+							if (j >= (this.binary.length - smiCommentEnd.length)) {
+								break;
+							}
 							boolean isEnded = true;
-							for (int k = 0; k < smiCommentEnd.length; k++) {
-								if (this.binary[j+k] != smiCommentEnd[k]) {
-									isEnded = false;
-									break;
+							if (isEnded) {
+								for (int k = 0; k < smiCommentEnd.length; k++) {
+									if (this.binary[j+k] != smiCommentEnd[k]) {
+										isEnded = false;
+										break;
+									}
 								}
 							}
 							if (isEnded) {
@@ -153,7 +160,8 @@ public class Container {
 						}
 					}
 				}
-				{	boolean isComment = true;
+				if (i + assCommentStart.length < this.binary.length) {
+					boolean isComment = true;
 					for (int j = 0; j < assCommentStart.length; j++) {
 						if (this.binary[i+j] != assCommentStart[j]) {
 							isComment = false;
@@ -162,6 +170,9 @@ public class Container {
 					}
 					if (isComment) {
 						for (int j = i; j < this.binary.length; j++) {
+							if (j >= (this.binary.length - assCommentEnd.length)) {
+								break;
+							}
 							boolean isEnded = true;
 							for (int k = 0; k < assCommentEnd.length; k++) {
 								if (this.binary[j+k] != assCommentEnd[k]) {
@@ -179,7 +190,8 @@ public class Container {
 						}
 					}
 				}
-				{	boolean isFileEnd = true;
+				if (i + smiFileEnd.length < this.binary.length) {
+					boolean isFileEnd = true;
 					for (int j = 0; j < smiFileEnd.length; j++) {
 						if (this.binary[i+j] != smiFileEnd[j]) {
 							isFileEnd = false;
@@ -516,7 +528,7 @@ public class Container {
 			String filePath = dirPath + "/" + path.replace('\\', '/');
 			
 			// 잘못된 경로로 파일 생성 금지
-			filePath.replace("/../", "/").replaceAll("[*?\"<>|]", "_");
+			filePath = filePath.replace("/../", "/").replaceAll("[*?\"<>|]", "_");
 			
 			file = new File(filePath);
 			String absolutePath = file.getAbsolutePath();
@@ -692,7 +704,7 @@ public class Container {
 	 * @throws Exception
 	 */
 	public static BufferedImage toBitmap(List<Container> containers, int minWidth, double ratio, int unit, String key) throws Exception {
-		return toBitmap(containers, minWidth, ratio, key, true);
+		return toBitmap(containers, minWidth, ratio, unit, key, true);
 	}
 	private static BufferedImage toBitmap(List<Container> containers, int minWidth, double ratio, int unit, String key, boolean randomJunk) throws Exception {
 		return toBitmap(containers, minWidth, ratio, unit, getShift(key), getXors(key), randomJunk);
@@ -981,12 +993,11 @@ public class Container {
 			return toBitmap(containers, minWidth, ratio, unit, shift, xors);
 		}
 		
-		File file = File.createTempFile("WinPNG/t/temp", ".png", new File(System.getProperty("java.io.tmpdir"), "WinPNG/t"));
-		file.deleteOnExit();
 		// 1차 변환은 정크 영역 랜덤 없어야 용량 최적화
 		// 비율은 일단 폭이 좁을수록 정크 영역이 줄어들 텐데...
-		ImageIO.write(toBitmap(containers, 0, 8, false), "PNG", file);
-		Container cont = new Container("", file); // 파일명이 없는 컨테이너화
+		ByteArrayOutputStream baos = new ByteArrayOutputStream();
+		ImageIO.write(toBitmap(containers, 0, 8, false), "PNG", baos);
+		Container cont = new Container("", baos.toByteArray()); // 파일명이 없는 컨테이너화
 		
 		containers = new ArrayList<>();
 		containers.add(cont);
@@ -1067,10 +1078,11 @@ public class Container {
 					// 경로가 없음: 이중 변환 or 정크 영역
 					try {
 						// 이중 변환으로 가정하고 해석 시도
-						cont.path = "temp.png";
-						File file = cont.toFile(System.getProperty("java.io.tmpdir") + "/WinPNG/t/");
-						file.deleteOnExit();
-						containers.addAll(fromBitmap(ImageIO.read(file)));
+						BufferedImage innerBmp = ImageIO.read(new ByteArrayInputStream(cont.binary));
+						if (innerBmp == null) {
+							throw new Exception("이중 변환 실패");
+						}
+						containers.addAll(fromBitmap(innerBmp));
 					} catch (Exception e) {
 						logger.info("JUNK DATA");
 						offsetY += contHeight;
@@ -1233,8 +1245,9 @@ public class Container {
 			
 			// 이미지를 데이터와 같은 크기로 조절
 			BufferedImage resizedTargetImage = new BufferedImage(w, h, BufferedImage.TYPE_3BYTE_BGR);
-			Graphics graphics = resizedTargetImage.getGraphics();
-			graphics.drawImage(targetImage.getScaledInstance(w, h, Image.SCALE_SMOOTH), 0, 0, null);
+			Graphics2D graphics = resizedTargetImage.createGraphics();
+			graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+			graphics.drawImage(targetImage, 0, 0, w, h, null);
 			graphics.dispose();
 			
 			/*
@@ -1700,8 +1713,9 @@ public class Container {
 			
 			// 이미지를 데이터와 같은 크기로 조절
 			BufferedImage resizedTargetImage = new BufferedImage(w, h, BufferedImage.TYPE_3BYTE_BGR);
-			Graphics graphics = resizedTargetImage.getGraphics();
-			graphics.drawImage(targetImage.getScaledInstance(w, h, Image.SCALE_SMOOTH), 0, 0, null);
+			Graphics2D graphics = resizedTargetImage.createGraphics();
+			graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+			graphics.drawImage(targetImage, 0, 0, w, h, null);
 			graphics.dispose();
 			
 			/*
@@ -1723,17 +1737,26 @@ public class Container {
 			BufferedImage result = new BufferedImage(w*2, h*2, BufferedImage.TYPE_3BYTE_BGR);
 			int a, d;
 			
+			int[] aRGBs = resizedTargetImage.getRGB(0, 0, w, h, null, 0, w);
+			int[] dRGBs = dataImage         .getRGB(0, 0, w, h, null, 0, w);
+			int[] rRGBs = new int[w * h * 4];
+			
 			for (int y = 0; y < h; y++) {
+				int offset   = y * w;
+				int rOffset0 = y * w * 4;
+				int rOffset1 = rOffset0 + (w * 2);
+				
 				for (int x = 0; x < w; x++) {
-					a = 0xFFFFFF & resizedTargetImage.getRGB(x, y);
-					d = 0xFFFFFF & dataImage.getRGB(x, y);
+					a = 0xFFFFFF & aRGBs[offset + x];
+					d = 0xFFFFFF & dRGBs[offset + x];
 					
-					result.setRGB(2*x  , 2*y  , a);
-					result.setRGB(2*x+1, 2*y  , getB(a, d));
-					result.setRGB(2*x  , 2*y+1, getC(a, d));
-					result.setRGB(2*x+1, 2*y+1, a);
+					rRGBs[rOffset0 + 2*x  ] = a;
+					rRGBs[rOffset0 + 2*x+1] = getB(a, d);
+					rRGBs[rOffset1 + 2*x  ] = getC(a, d);
+					rRGBs[rOffset1 + 2*x+1] = a;
 				}
 			}
+			result.setRGB(0, 0, w*2, h*2, rRGBs, 0, w*2);
 			
 			return result;
 		}
@@ -1776,8 +1799,9 @@ public class Container {
 			
 			// 이미지를 데이터와 같은 크기로 조절
 			BufferedImage resizedTargetImage = new BufferedImage(w, h, BufferedImage.TYPE_3BYTE_BGR);
-			Graphics graphics = resizedTargetImage.getGraphics();
-			graphics.drawImage(targetImage.getScaledInstance(w, h, Image.SCALE_SMOOTH), 0, 0, null);
+			Graphics2D graphics = resizedTargetImage.createGraphics();
+			graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+			graphics.drawImage(targetImage, 0, 0, w, h, null);
 			graphics.dispose();
 
 			/*
@@ -1788,19 +1812,28 @@ public class Container {
 			BufferedImage result = new BufferedImage(w*2, h*2, BufferedImage.TYPE_3BYTE_BGR);
 			int a, b, c, d;//, bn, cn, an;
 			
+			int[] aRGBs = resizedTargetImage.getRGB(0, 0, w, h, null, 0, w);
+			int[] dRGBs = dataImage         .getRGB(0, 0, w, h, null, 0, w);
+			int[] rRGBs = new int[w * h * 4];
+			
 			for (int y = 0; y < h; y++) {
+				int offset   = y * w;
+				int rOffset0 = y * w * 4;
+				int rOffset1 = rOffset0 + (w * 2);
+				
 				for (int x = 0; x < w; x++) {
-					a = 0xFFFFFF & resizedTargetImage.getRGB(x, y);
-					d = 0xFFFFFF & dataImage.getRGB(x, y);
+					a = 0xFFFFFF & aRGBs[offset + x];
+					d = 0xFFFFFF & dRGBs[offset + x];
 					b = getB(a, d);
 					c = getC(a, d);
 					
-					result.setRGB(2*x  , 2*y  , a);
-					result.setRGB(2*x+1, 2*y  , getBv2(a, d, b));
-					result.setRGB(2*x+1, 2*y+1, getAv2(a, b, c, d));
-					result.setRGB(2*x  , 2*y+1, getCv2(a, d, c));
+					rRGBs[rOffset0 + 2*x  ] = a;
+					rRGBs[rOffset0 + 2*x+1] = getBv2(a, d, b);
+					rRGBs[rOffset1 + 2*x  ] = getAv2(a, b, c, d);
+					rRGBs[rOffset1 + 2*x+1] = getCv2(a, d, c);
 				}
 			}
+			result.setRGB(0, 0, w*2, h*2, rRGBs, 0, w*2);
 			
 			return result;
 		}
@@ -1843,8 +1876,9 @@ public class Container {
 			
 			// 이미지를 데이터와 같은 크기로 조절
 			BufferedImage resizedTargetImage = new BufferedImage(w, h, BufferedImage.TYPE_3BYTE_BGR);
-			Graphics graphics = resizedTargetImage.getGraphics();
-			graphics.drawImage(targetImage.getScaledInstance(w, h, Image.SCALE_SMOOTH), 0, 0, null);
+			Graphics2D graphics = resizedTargetImage.createGraphics();
+			graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+			graphics.drawImage(targetImage, 0, 0, w, h, null);
 			graphics.dispose();
 			
 			/*
@@ -1853,27 +1887,37 @@ public class Container {
 			 */
 			
 			BufferedImage result = new BufferedImage(w*2, h*2, BufferedImage.TYPE_3BYTE_BGR);
+			
 //			int a, b, c, d;
 			int a, d, bp, cp;
 			
+			int[] aRGBs = resizedTargetImage.getRGB(0, 0, w, h, null, 0, w);
+			int[] dRGBs = dataImage         .getRGB(0, 0, w, h, null, 0, w);
+			int[] rRGBs = new int[w * h * 4];
+			
 			for (int y = 0; y < h; y++) {
+				int offset   = y * w;
+				int rOffset0 = y * w * 4;
+				int rOffset1 = rOffset0 + (w * 2);
+				
 				for (int x = 0; x < w; x++) {
-					a = 0xFFFFFF & resizedTargetImage.getRGB(x, y);
-					d = 0xFFFFFF & dataImage.getRGB(x, y);
+					a = 0xFFFFFF & aRGBs[offset + x];
+					d = 0xFFFFFF & dRGBs[offset + x];
 					/*
 					b = getB(a, d);
 					c = getC(a, d);
-					result.setRGB(2*x  , 2*y  , a);
-					result.setRGB(2*x+1, 2*y  , getBv3(a, b, c, d));
-					result.setRGB(2*x  , 2*y+1, getCv3(a, b, c, d));
-					result.setRGB(2*x+1, 2*y+1, getAv3(a, b, c, d));
+					rRGBs[rOffset0 + 2*x  ] = a;
+					rRGBs[rOffset0 + 2*x+1] = getBv3(a, b, c, d);
+					rRGBs[rOffset1 + 2*x  ] = getCv3(a, b, c, d);
+					rRGBs[rOffset1 + 2*x+1] = getAv3(a, b, c, d);
 					*/
-					result.setRGB(2*x  , 2*y  , a);
-					result.setRGB(2*x+1, 2*y  , getBv3(getB(a, d), bp = getBp3(a, d)));
-					result.setRGB(2*x  , 2*y+1, getCv3(getC(a, d), cp = getCp3(a, d)));
-					result.setRGB(2*x+1, 2*y+1, getAv3(a, bp, cp));
+					rRGBs[rOffset0 + 2*x  ] = a;
+					rRGBs[rOffset0 + 2*x+1] = getBv3(getB(a, d), bp = getBp3(a, d));
+					rRGBs[rOffset1 + 2*x  ] = getCv3(getC(a, d), cp = getCp3(a, d));
+					rRGBs[rOffset1 + 2*x+1] = getAv3(a, bp, cp);
 				}
 			}
+			result.setRGB(0, 0, w*2, h*2, rRGBs, 0, w*2);
 			
 			return result;
 		}
@@ -1916,8 +1960,9 @@ public class Container {
 			
 			// 이미지를 데이터의 절반 크기로 조절
 			BufferedImage resizedTargetImage = new BufferedImage(w, h, BufferedImage.TYPE_3BYTE_BGR);
-			Graphics graphics = resizedTargetImage.getGraphics();
-			graphics.drawImage(targetImage.getScaledInstance(w, h, Image.SCALE_SMOOTH), 0, 0, null);
+			Graphics2D graphics = resizedTargetImage.createGraphics();
+			graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+			graphics.drawImage(targetImage, 0, 0, w, h, null);
 			graphics.dispose();
 			
 			/*
@@ -1934,25 +1979,37 @@ public class Container {
 			BufferedImage result = new BufferedImage(w*3, h*3, BufferedImage.TYPE_3BYTE_BGR);
 			int a, d1, d2, d3, d4;
 			
+			int[] aRGBs = resizedTargetImage.getRGB(0, 0, w  , h  , null, 0, w  );
+			int[] dRGBs = dataImage         .getRGB(0, 0, w*2, h*2, null, 0, w*2);
+			int[] rRGBs = new int[w * h * 9];
+			
 			for (int y = 0; y < h; y++) {
+				int offset   = y * w;
+				int dOffset0 = y * w * 4;
+				int dOffset1 = dOffset0 + (w * 2);
+				int rOffset0 = y * w * 9;
+				int rOffset1 = rOffset0 + (w * 3);
+				int rOffset2 = rOffset1 + (w * 3);
+				
 				for (int x = 0; x < w; x++) {
-					a  = 0xFFFFFF & resizedTargetImage.getRGB(x, y);
-					d1 = 0xFFFFFF & dataImage.getRGB(2*x  , 2*y  );
-					d2 = 0xFFFFFF & dataImage.getRGB(2*x+1, 2*y  );
-					d3 = 0xFFFFFF & dataImage.getRGB(2*x+1, 2*y+1);
-					d4 = 0xFFFFFF & dataImage.getRGB(2*x  , 2*y+1);
+					a  = 0xFFFFFF & aRGBs[offset + x];
+					d1 = 0xFFFFFF & dRGBs[dOffset0 + 2*x  ];
+					d2 = 0xFFFFFF & dRGBs[dOffset0 + 2*x+1];
+					d3 = 0xFFFFFF & dRGBs[dOffset1 + 2*x+1];
+					d4 = 0xFFFFFF & dRGBs[dOffset1 + 2*x  ];
 					
-					result.setRGB(3*x+1, 3*y+1, a);
-					result.setRGB(3*x  , 3*y  , getB(a, d1));
-					result.setRGB(3*x+1, 3*y  , getC(a, d1));
-					result.setRGB(3*x+2, 3*y  , getB(a, d2));
-					result.setRGB(3*x+2, 3*y+1, getC(a, d2));
-					result.setRGB(3*x+2, 3*y+2, getB(a, d3));
-					result.setRGB(3*x+1, 3*y+2, getC(a, d3));
-					result.setRGB(3*x  , 3*y+2, getB(a, d4));
-					result.setRGB(3*x  , 3*y+1, getC(a, d4));
+					rRGBs[rOffset1 + 3*x+1] = a;
+					rRGBs[rOffset0 + 3*x  ] = getB(a, d1);
+					rRGBs[rOffset0 + 3*x+1] = getC(a, d1);
+					rRGBs[rOffset0 + 3*x+2] = getB(a, d2);
+					rRGBs[rOffset1 + 3*x+2] = getC(a, d2);
+					rRGBs[rOffset2 + 3*x+2] = getB(a, d3);
+					rRGBs[rOffset2 + 3*x+1] = getC(a, d3);
+					rRGBs[rOffset2 + 3*x  ] = getB(a, d4);
+					rRGBs[rOffset1 + 3*x  ] = getC(a, d4);
 				}
 			}
+			result.setRGB(0, 0, w*3, h*3, rRGBs, 0, w*3);
 			
 			return result;
 		}
@@ -1995,8 +2052,9 @@ public class Container {
 			
 			// 이미지를 결과물의 절반 크기로 조절
 			BufferedImage resizedTargetImage = new BufferedImage(w, h * 2, BufferedImage.TYPE_3BYTE_BGR);
-			Graphics graphics = resizedTargetImage.getGraphics();
-			graphics.drawImage(targetImage.getScaledInstance(w, h * 2, Image.SCALE_SMOOTH), 0, 0, null);
+			Graphics2D graphics = resizedTargetImage.createGraphics();
+			graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+			graphics.drawImage(targetImage, 0, 0, w, h*2, null);
 			graphics.dispose();
 			
 			/*
@@ -2015,27 +2073,42 @@ public class Container {
 			BufferedImage result = new BufferedImage(w*2, h*4, BufferedImage.TYPE_3BYTE_BGR);
 			int a1, a2, a3, d1, d2, d3;
 			
+			int[] aRGBs = resizedTargetImage.getRGB(0, 0, w, h*2, null, 0, w);
+			int[] dRGBs = dataImage         .getRGB(0, 0, w, h*3, null, 0, w);
+			int[] rRGBs = new int[w * h * 8];
+			
 			for (int y = 0; y < h; y++) {
+				int aOffset0 = y * w * 2;
+				int aOffset1 = aOffset0 + w;
+				int dOffset0 = y * w * 3;
+				int dOffset1 = dOffset0 + w;
+				int dOffset2 = dOffset1 + w;
+				int rOffset0 = y * w * 8;
+				int rOffset1 = rOffset0 + (w * 2);
+				int rOffset2 = rOffset1 + (w * 2);
+				int rOffset3 = rOffset2 + (w * 2);
+				
 				for (int x = 0; x < w; x++) {
-					a1 = 0xFFFFFF & resizedTargetImage.getRGB(x, 2*y  );
-					a2 = 0xFFFFFF & resizedTargetImage.getRGB(x, 2*y+1);
+					a1 = 0xFFFFFF & aRGBs[aOffset0 + x];
+					a2 = 0xFFFFFF & aRGBs[aOffset1 + x];
 					a3 = ((((a1&0xFF0000) + (a2&0xFF0000)) >> 1) & 0xFF0000)
 					   | ((((a1&0x00FF00) + (a2&0x00FF00)) >> 1) & 0x00FF00)
 					   | ((((a1&0x0000FF) + (a2&0x0000FF)) >> 1) & 0x0000FF);
-					d1 = 0xFFFFFF & dataImage.getRGB(x, 3*y  );
-					d2 = 0xFFFFFF & dataImage.getRGB(x, 3*y+1);
-					d3 = 0xFFFFFF & dataImage.getRGB(x, 3*y+2);
+					d1 = 0xFFFFFF & dRGBs[dOffset0 + x];
+					d2 = 0xFFFFFF & dRGBs[dOffset1 + x];
+					d3 = 0xFFFFFF & dRGBs[dOffset2 + x];
 					
-					result.setRGB(2*x+1, 4*y  , a1);
-					result.setRGB(2*x  , 4*y+2, a2);
-					result.setRGB(2*x  , 4*y  , getB(a1, d1));
-					result.setRGB(2*x  , 4*y+1, getC(a1, d1));
-					result.setRGB(2*x+1, 4*y+1, getB(a3, d2));
-					result.setRGB(2*x+1, 4*y+2, getC(a3, d2));
-					result.setRGB(2*x  , 4*y+3, getB(a2, d3));
-					result.setRGB(2*x+1, 4*y+3, getC(a2, d3));
+					rRGBs[rOffset0 + 2*x+1] = a1;
+					rRGBs[rOffset2 + 2*x  ] = a2;
+					rRGBs[rOffset0 + 2*x  ] = getB(a1, d1);
+					rRGBs[rOffset1 + 2*x  ] = getC(a1, d1);
+					rRGBs[rOffset1 + 2*x+1] = getB(a3, d2);
+					rRGBs[rOffset2 + 2*x+1] = getC(a3, d2);
+					rRGBs[rOffset3 + 2*x  ] = getB(a2, d3);
+					rRGBs[rOffset3 + 2*x+1] = getC(a2, d3);
 				}
 			}
+			result.setRGB(0, 0, w*2, h*4, rRGBs, 0, w*2);
 			
 			return result;
 		}
@@ -2078,8 +2151,9 @@ public class Container {
 			
 			// 이미지를 데이터의 2/3 크기로 조절
 			BufferedImage resizedTargetImage = new BufferedImage(w * 2, h * 2, BufferedImage.TYPE_3BYTE_BGR);
-			Graphics graphics = resizedTargetImage.getGraphics();
-			graphics.drawImage(targetImage.getScaledInstance(w * 2, h * 2, Image.SCALE_SMOOTH), 0, 0, null);
+			Graphics2D graphics = resizedTargetImage.createGraphics();
+			graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+			graphics.drawImage(targetImage, 0, 0, w*2, h*2, null);
 			graphics.dispose();
 			
 			/*
@@ -2096,29 +2170,42 @@ public class Container {
 			BufferedImage result = new BufferedImage(w*3, h*3, BufferedImage.TYPE_3BYTE_BGR);
 			int a1, aA, aB, a2, aAB, d1, d2;
 			
+			int[] aRGBs = resizedTargetImage.getRGB(0, 0, w*2, h*2, null, 0, w);
+			int[] dRGBs = dataImage         .getRGB(0, 0, w  , h*2, null, 0, w);
+			int[] rRGBs = new int[w * h * 9];
+			
 			for (int y = 0; y < h; y++) {
+				int aOffset0 = y * w * 4;
+				int aOffset1 = aOffset0 + (w * 2);
+				int dOffset0 = y * w * 2;
+				int dOffset1 = dOffset0 + w;
+				int rOffset0 = y * w * 9;
+				int rOffset1 = rOffset0 + (w * 3);
+				int rOffset2 = rOffset1 + (w * 3);
+				
 				for (int x = 0; x < w; x++) {
-					a1 = 0xFFFFFF & resizedTargetImage.getRGB(2*x  , 2*y  );
-					aA = 0xFFFFFF & resizedTargetImage.getRGB(2*x+1, 2*y  );
-					aB = 0xFFFFFF & resizedTargetImage.getRGB(2*x  , 2*y+1);
-					a2 = 0xFFFFFF & resizedTargetImage.getRGB(2*x+1, 2*y+1);
+					a1 = 0xFFFFFF & aRGBs[aOffset0 + 2*x  ];
+					aA = 0xFFFFFF & aRGBs[aOffset0 + 2*x+1];
+					aB = 0xFFFFFF & aRGBs[aOffset1 + 2*x  ];
+					a2 = 0xFFFFFF & aRGBs[aOffset1 + 2*x+1];
 					aAB = ((((aA&0xFF0000) + (aB&0xFF0000)) >> 1) & 0xFF0000)
 					    | ((((aA&0x00FF00) + (aB&0x00FF00)) >> 1) & 0x00FF00)
 					    | ((((aA&0x0000FF) + (aB&0x0000FF)) >> 1) & 0x0000FF);
-					d1 = 0xFFFFFF & dataImage.getRGB(x, 2*y  );
-					d2 = 0xFFFFFF & dataImage.getRGB(x, 2*y+1);
+					d1 = 0xFFFFFF & dRGBs[dOffset0 + x];
+					d2 = 0xFFFFFF & dRGBs[dOffset1 + x];
 					
-					result.setRGB(3*x  , 3*y  , a1);
-					result.setRGB(3*x+2, 3*y  , aA);
-					result.setRGB(3*x  , 3*y+2, aB);
-					result.setRGB(3*x+2, 3*y+2, a2);
-					result.setRGB(3*x+1, 3*y+1, aAB);
-					result.setRGB(3*x+1, 3*y  , getB(a1, d1));
-					result.setRGB(3*x  , 3*y+1, getC(a1, d1));
-					result.setRGB(3*x+1, 3*y+2, getB(a2, d2));
-					result.setRGB(3*x+2, 3*y+1, getC(a2, d2));
+					rRGBs[rOffset0 + 3*x  ] = a1;
+					rRGBs[rOffset0 + 3*x+2] = aA;
+					rRGBs[rOffset2 + 3*x  ] = aB;
+					rRGBs[rOffset2 + 3*x+2] = a2;
+					rRGBs[rOffset1 + 3*x+1] = aAB;
+					rRGBs[rOffset0 + 3*x+1] = getB(a1, d1);
+					rRGBs[rOffset1 + 3*x  ] = getC(a1, d1);
+					rRGBs[rOffset2 + 3*x+1] = getB(a2, d2);
+					rRGBs[rOffset1 + 3*x+2] = getC(a2, d2);
 				}
 			}
+			result.setRGB(0, 0, w*3, h*3, rRGBs, 0, w*3);
 			
 			return result;
 		}
@@ -2161,8 +2248,9 @@ public class Container {
 			
 			// 이미지를 데이터와 같은 폭으로 조정
 			BufferedImage resizedTargetImage = new BufferedImage(w, h, BufferedImage.TYPE_3BYTE_BGR);
-			Graphics graphics = resizedTargetImage.getGraphics();
-			graphics.drawImage(targetImage.getScaledInstance(w, h, Image.SCALE_SMOOTH), 0, 0, null);
+			Graphics2D graphics = resizedTargetImage.createGraphics();
+			graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+			graphics.drawImage(targetImage, 0, 0, w, h, null);
 			graphics.dispose();
 			
 			/*
@@ -2187,22 +2275,33 @@ public class Container {
 			BufferedImage result = new BufferedImage(w*2, h*2, BufferedImage.TYPE_3BYTE_BGR);
 			int a, d1, d2, ad1, ad2, a1;
 			
+			int[] aRGBs = resizedTargetImage.getRGB(0, 0, w, h  , null, 0, w);
+			int[] dRGBs = dataImage         .getRGB(0, 0, w, h*2, null, 0, w);
+			int[] rRGBs = new int[w * h * 4];
+			
 			for (int y = 0; y < h; y++) {
+				int offset   = y * w;
+				int dOffset0 = y * w * 2;
+				int dOffset1 = dOffset0 + w;
+				int rOffset0 = y * w * 4;
+				int rOffset1 = rOffset0 + (w * 2);
+				
 				for (int x = 0; x < w; x++) {
-					a  = 0xFFFFFF & resizedTargetImage.getRGB(x, y);
-					d1 = 0xFFFFFF & dataImage.getRGB(x, 2*y  );
-					d2 = 0xFFFFFF & dataImage.getRGB(x, 2*y+1);
+					a  = 0xFFFFFF & aRGBs[offset + x];
+					d1 = 0xFFFFFF & dRGBs[dOffset0 + x];
+					d2 = 0xFFFFFF & dRGBs[dOffset1 + x];
 					
 					ad1 = (a&0xC0C0C0) | (d1&0x3F3F3F);
 					ad2 = (a&0xC0C0C0) | (d2&0x3F3F3F);
 					a1 = (a&0xF0F0F0) | ((d1>>4)&0x0C0C0C) | ((d2>>6)&0x030303);
 					
-					result.setRGB(2*x  , 2*y  , a);
-					result.setRGB(2*x+1, 2*y  , ad1);
-					result.setRGB(2*x  , 2*y+1, ad2);
-					result.setRGB(2*x+1, 2*y+1, getA124(a, ad1, ad2, a1));
+					rRGBs[rOffset0 + 2*x  ] = a;
+					rRGBs[rOffset0 + 2*x+1] = ad1;
+					rRGBs[rOffset1 + 2*x  ] = ad2;
+					rRGBs[rOffset1 + 2*x+1] = getA124(a, ad1, ad2, a1);
 				}
 			}
+			result.setRGB(0, 0, w*2, h*2, rRGBs, 0, w*2);
 			
 			return result;
 		}
@@ -3172,7 +3271,7 @@ public class Container {
 		 * @throws Exception
 		 */
 		public static WithTarget fromBitmap(BufferedImage bmp, int possibility) {
-			return fromBitmap(bmp, possibility(bmp), 0, new int[0]);
+			return fromBitmap(bmp, possibility, 0, new int[0]);
 		}
 		/**
 		 * 비트맵 이미지를 키값에 따라 변환 후, 주어진 알고리즘으로 차례로 해석 시도
@@ -3183,7 +3282,7 @@ public class Container {
 		 * @throws Exception
 		 */
 		public static WithTarget fromBitmap(BufferedImage bmp, int possibility, String key) {
-			return fromBitmap(bmp, possibility(bmp), getShift(key), getXors(key));
+			return fromBitmap(bmp, possibility, getShift(key), getXors(key));
 		}
 		/**
 		 * 비트맵 이미지를 주어진 값에 따라 변환 후, 주어진 알고리즘으로 차례로 해석 시도
